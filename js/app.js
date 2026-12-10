@@ -730,8 +730,13 @@ upload.onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
 
-  completionRecords = {};
-  try { localStorage.setItem("oyon_completion_records", "{}"); } catch (e) {}
+  const uploadSessionKey = [file.name, file.size, file.lastModified].join("|");
+  const previousSessionKey = localStorage.getItem("oyon_completion_file_key");
+  if (previousSessionKey !== uploadSessionKey) {
+    completionRecords = {};
+    try { localStorage.setItem("oyon_completion_records", "{}"); } catch (e) {}
+    localStorage.setItem("oyon_completion_file_key", uploadSessionKey);
+  }
 
   // Simpan nama file hanya untuk referensi; identitas petugas diambil dari kolom PETUGAS.
   localStorage.setItem("RBM_FILENAME", file.name);
