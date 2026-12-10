@@ -739,7 +739,23 @@ upload.onchange = e => {
   const reader = new FileReader();
   reader.onload = evt => {
     const wb = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
-    const sheet = wb.Sheets[wb.SheetNames[0]];
+    let selectedSheetName = wb.SheetNames[0];
+    if (wb.SheetNames.length > 1) {
+      const sheetChoices = wb.SheetNames.map((name, i) => `${i + 1}. ${name}`).join("\\n");
+      const answer = window.prompt(`File memiliki ${wb.SheetNames.length} sheet. Pilih sheet sumber dengan memasukkan nomornya:\\n${sheetChoices}`, "1");
+      if (answer === null) {
+        if (statusText) statusText.innerText = "Upload dibatalkan. Pilih sheet sumber saat upload berikutnya.";
+        return;
+      }
+      const chosenIndex = Number.parseInt(answer, 10) - 1;
+      if (!Number.isInteger(chosenIndex) || chosenIndex < 0 || chosenIndex >= wb.SheetNames.length) {
+        alert("Nomor sheet tidak valid. Silakan upload ulang dan pilih nomor sheet yang tersedia.");
+        return;
+      }
+      selectedSheetName = wb.SheetNames[chosenIndex];
+    }
+    const sheet = wb.Sheets[selectedSheetName];
+    localStorage.setItem("oyon_excel_source_sheet", selectedSheetName);
 
 // Simpan seluruh nama kolom asli dan urutannya
 const rawExcel = XLSX.utils.sheet_to_json(sheet, {
