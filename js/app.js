@@ -254,6 +254,7 @@ function closeHistory() {
     panel.style.display = "none";
   }
 }
+window.closeHistory = closeHistory;
 
 if (savedDate !== today) {
   history = [];
@@ -2009,48 +2010,81 @@ function captureCompletionGPS() {
   });
 }
 
-async function markDone(idpel){
+function markDone(idpel){
+
   if (window.isCompareMode) {
     const cb = document.querySelector('#detailPanel input[type="checkbox"]');
     if (cb) cb.checked = false;
     exitCompareMode();
   }
+
   idpel = String(idpel);
-  const found = workingRows.find(r => String(getMappedValue(r, "IDPEL") || r.IDPEL) === idpel);
+  const found = workingRows.find(r => String(r.IDPEL) === idpel);
   if (!found) return;
 
-  showToast("📍 Mengambil GPS realisasi…");
-  const gps = await captureCompletionGPS();
   const completedAt = new Date();
-  const key = getCompletionKey(found);
-  completionRecords[key] = {
+  const completionKey = getCompletionKey(found);
+  completionRecords[completionKey] = {
     status: "SELESAI",
     timestamp: completedAt.toISOString(),
-    lat: Number.isFinite(gps.lat) ? gps.lat : "",
-    lon: Number.isFinite(gps.lon) ? gps.lon : "",
-    accuracy: Number.isFinite(gps.accuracy) ? gps.accuracy : ""
+    lat: "",
+    lon: "",
+    accuracy: ""
   };
   try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
 
-  history.push({ row: found, time: completedAt.toLocaleTimeString("id-ID") });
+  // Pertahankan alur Classic asli: tandai selesai dan hapus marker langsung,
+  // tanpa menunggu respons GPS.
+  history.push({
+    row: found,
+    time: completedAt.toLocaleTimeString("id-ID")
+  });
   localStorage.setItem("oyon_history", JSON.stringify(history));
-  workingRows = workingRows.filter(r => String(getMappedValue(r, "IDPEL") || r.IDPEL) !== idpel);
+
+  workingRows = workingRows.filter(r => String(r.IDPEL) !== idpel);
   saveState();
 
   markers = markers.filter(obj => {
-    if (String(getMappedValue(obj.row, "IDPEL") || obj.row.IDPEL) === idpel) {
-      if (map.hasLayer(obj.marker)) clusterGroup.removeLayer(obj.marker);
+    if (String(obj.row.IDPEL) === idpel) {
+      if (map.hasLayer(obj.marker)) {
+        clusterGroup.removeLayer(obj.marker);
+      }
       return false;
     }
     return true;
   });
+
   renderHistory();
   closeDetail();
-  showToast(Number.isFinite(gps.lat) && Number.isFinite(gps.lon)
-    ? "✅ Selesai — GPS realisasi tersimpan"
-    : "⚠️ Selesai, tetapi GPS tidak tersedia. Kolom GPS realisasi akan kosong.");
-}
+  showToast("✅ Pelanggan ditandai selesai");
 
+  // Simpan GPS secara terpisah. Jika GPS gagal, proses selesai tetap berhasil.
+  if (navigator.geolocation?.getCurrentPosition) {
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        completionRecords[completionKey] = {
+          ...completionRecords[completionKey],
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : ""
+        };
+        try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+      },
+      () => {
+        const fallbackLat = Array.isArray(userLatLng) ? userLatLng[0] : "";
+        const fallbackLon = Array.isArray(userLatLng) ? userLatLng[1] : "";
+        completionRecords[completionKey] = {
+          ...completionRecords[completionKey],
+          lat: Number.isFinite(fallbackLat) ? fallbackLat : "",
+          lon: Number.isFinite(fallbackLon) ? fallbackLon : "",
+          accuracy: Number.isFinite(userGpsAccuracy) ? userGpsAccuracy : ""
+        };
+        try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 4500 }
+    );
+  }
+}
 /* ======================
    DONE + HISTORY
 ====================== */
