@@ -8,6 +8,8 @@ window.onerror = function (msg, src, line, col, err) {
 let markers = [];
 let searchIndex = [];
 let userLatLng = null;
+let userGpsAccuracy = null;
+let completionRecords = (() => { try { return JSON.parse(localStorage.getItem("oyon_completion_records") || "{}"); } catch (e) { return {}; } })();
 let routingControl = null;
 let petugasMarker = null;
 
@@ -35,8 +37,8 @@ const COLUMN_MAPPING_FIELDS = {
   "ALAMAT": ["ALAMAT", "ALAMAT PELANGGAN", "ADDRESS"],
   "LAT DIJ": ["LAT DIJ", "LAT", "LATITUDE", "LATITUDE DIJ"],
   "LON DIJ": ["LON DIJ", "LON", "LONGITUDE", "LONGITUDE DIJ"],
-  "LAT DIL": ["LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN", "LATTH", "LATDIL", "LATITUDE DIL", "LATITUDE PEMBANDING", "LATITUDE PETUGAS", "LATITUDE CADANGAN"],
-  "LON DIL": ["LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN", "LONTH", "LONDIL", "LONGITUDE DIL", "LONGITUDE PEMBANDING", "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"]
+  "LAT DIL": ["LAT REALISASI", "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN", "LATTH", "LATDIL", "LATITUDE REALISASI", "LATITUDE DIL", "LATITUDE PEMBANDING", "LATITUDE PETUGAS", "LATITUDE CADANGAN"],
+  "LON DIL": ["LON REALISASI", "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN", "LONTH", "LONDIL", "LONGITUDE REALISASI", "LONGITUDE DIL", "LONGITUDE PEMBANDING", "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"]
 };
 function normalizeHeader(value) { return String(value ?? "").trim().toUpperCase().replace(/[\s_\-]+/g, ""); }
 function getMappedValue(row, canonical) {
@@ -727,6 +729,9 @@ function welcomeFieldOfficer(rows, options = {}) {
 upload.onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
+
+  completionRecords = {};
+  try { localStorage.setItem("oyon_completion_records", "{}"); } catch (e) {}
 
   // Simpan nama file hanya untuk referensi; identitas petugas diambil dari kolom PETUGAS.
   localStorage.setItem("RBM_FILENAME", file.name);
@@ -1959,48 +1964,70 @@ function cancelRoute(){
 /* ======================
    DONE + HISTORY
 ====================== */
-function markDone(idpel){
-
-  if (window.isCompareMode) {
-  const cb = document.querySelector('#detailPanel input[type="checkbox"]');
-  if (cb) cb.checked = false;
-  exitCompareMode();
+function getCompletionKey(row) {
+  return String(getMappedValue(row, "IDPEL") || row?.IDPEL || "").trim();
 }
 
+function captureCompletionGPS() {
+  return new Promise(resolve => {
+    const fallback = () => resolve({
+      lat: Array.isArray(userLatLng) ? userLatLng[0] : "",
+      lon: Array.isArray(userLatLng) ? userLatLng[1] : "",
+      accuracy: Number.isFinite(userGpsAccuracy) ? userGpsAccuracy : ""
+    });
+    if (!navigator.geolocation?.getCurrentPosition) return fallback();
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : ""
+      }),
+      () => fallback(),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 4500 }
+    );
+  });
+}
 
+async function markDone(idpel){
+  if (window.isCompareMode) {
+    const cb = document.querySelector('#detailPanel input[type="checkbox"]');
+    if (cb) cb.checked = false;
+    exitCompareMode();
+  }
   idpel = String(idpel);
-
-  // 1️⃣ ambil data pelanggan
-  const found = workingRows.find(r => String(r.IDPEL) === idpel);
+  const found = workingRows.find(r => String(getMappedValue(r, "IDPEL") || r.IDPEL) === idpel);
   if (!found) return;
 
-  // 2️⃣ simpan ke history
-  history.push({
-    row: found,
-    time: new Date().toLocaleTimeString("id-ID")
-  });
-  localStorage.setItem("oyon_history", JSON.stringify(history));
+  showToast("📍 Mengambil GPS realisasi…");
+  const gps = await captureCompletionGPS();
+  const completedAt = new Date();
+  const key = getCompletionKey(found);
+  completionRecords[key] = {
+    status: "SELESAI",
+    timestamp: completedAt.toISOString(),
+    lat: Number.isFinite(gps.lat) ? gps.lat : "",
+    lon: Number.isFinite(gps.lon) ? gps.lon : "",
+    accuracy: Number.isFinite(gps.accuracy) ? gps.accuracy : ""
+  };
+  try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
 
-  // 3️⃣ hapus dari workingRows
-  workingRows = workingRows.filter(r => String(r.IDPEL) !== idpel);
+  history.push({ row: found, time: completedAt.toLocaleTimeString("id-ID") });
+  localStorage.setItem("oyon_history", JSON.stringify(history));
+  workingRows = workingRows.filter(r => String(getMappedValue(r, "IDPEL") || r.IDPEL) !== idpel);
   saveState();
 
-  // 4️⃣ HAPUS MARKER DIJ + DIL DENGAN IDPEL YANG SAMA
   markers = markers.filter(obj => {
-    if (String(obj.row.IDPEL) === idpel) {
-      if (map.hasLayer(obj.marker)) {
-        clusterGroup.removeLayer(obj.marker);
-      }
-      return false; // buang dari array
+    if (String(getMappedValue(obj.row, "IDPEL") || obj.row.IDPEL) === idpel) {
+      if (map.hasLayer(obj.marker)) clusterGroup.removeLayer(obj.marker);
+      return false;
     }
     return true;
   });
-
-  // 5️⃣ update UI
   renderHistory();
   closeDetail();
-
-  showToast("✅ Pelanggan ditandai selesai");
+  showToast(Number.isFinite(gps.lat) && Number.isFinite(gps.lon)
+    ? "✅ Selesai — GPS realisasi tersimpan"
+    : "⚠️ Selesai, tetapi GPS tidak tersedia. Kolom GPS realisasi akan kosong.");
 }
 
 /* ======================
@@ -2073,7 +2100,11 @@ function undoHistory(index) {
     exitCompareMode();
   }
 
-  // kembalikan data
+  const completionKey = getCompletionKey(item.row);
+  if (completionKey && completionRecords[completionKey]) {
+    delete completionRecords[completionKey];
+    try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+  }
   workingRows.push(item.row);
   saveState();
 
@@ -2328,11 +2359,30 @@ for (let c = 0; c < exportHeaders.length; c++) {
     if (fmt) cell.z = fmt;
   }
 }
+const completionHeaders = ["STATUS PENYELESAIAN", "WAKTU PENYELESAIAN", "LAT REALISASI", "LON REALISASI", "AKURASI GPS (M)"];
+const updateHeaders = [...originalHeaders];
+completionHeaders.forEach(h => { if (!updateHeaders.some(x => normalizeHeader(x) === normalizeHeader(h))) updateHeaders.push(h); });
+const allSourceRows = Array.isArray(originalRows) && originalRows.length ? originalRows : [...workingRows, ...history.map(x => x.row)];
+const updateRows = allSourceRows.map(row => {
+  const rec = completionRecords[getCompletionKey(row)];
+  return updateHeaders.map(header => {
+    const norm = normalizeHeader(header);
+    if (norm === "STATUSPENYELESAIAN") return rec ? "SELESAI" : "BELUM";
+    if (norm === "WAKTUPENYELESAIAN") return rec ? new Date(rec.timestamp).toLocaleString("id-ID") : "";
+    if (norm === "LATREALISASI") return rec ? rec.lat : "";
+    if (norm === "LONREALISASI") return rec ? rec.lon : "";
+    if (norm === "AKURASIGPSM") return rec ? rec.accuracy : "";
+    return row[header] ?? "";
+  });
+});
+const updateWs = XLSX.utils.aoa_to_sheet([updateHeaders, ...updateRows]);
 const wb = XLSX.utils.book_new();
-wb.Props = { Title: "OYONID MAP EXPORT" };
-XLSX.utils.book_append_sheet(wb, ws, "RBM Update");
+wb.Props = { Title: "OYONID MAP EXPORT - SISA DAN PENYELESAIAN" };
+XLSX.utils.book_append_sheet(wb, ws, "SISA");
+XLSX.utils.book_append_sheet(wb, updateWs, "UPDATE PENYELESAIAN");
 XLSX.writeFile(wb, filename, { compression: true });
-showToast("✅ Excel update berhasil diunduh. Kolom pembanding hanya ditambahkan jika belum tersedia.");
+const completedCount = Object.keys(completionRecords).length;
+showToast(`✅ Excel 2 sheet berhasil: ${workingRows.length} SISA, ${allSourceRows.length} total, ${completedCount} SELESAI.`);
 };
 
 /* ======================
@@ -2340,6 +2390,7 @@ showToast("✅ Excel update berhasil diunduh. Kolom pembanding hanya ditambahkan
 ====================== */
 navigator.geolocation?.watchPosition(pos => {
   userLatLng = [pos.coords.latitude, pos.coords.longitude];
+  userGpsAccuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
 
   const icon = L.divIcon({
     html: `
