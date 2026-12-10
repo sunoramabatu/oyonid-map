@@ -1739,7 +1739,7 @@ function openDetail(r){
           ? `<button class="btn-go" onclick="goTo(${lat},${lon})">🧭 Tampil Rute</button>`
           : ``
       }
-      <button class="btn-done" onclick="markDone('${r.IDPEL}')">✅ Selesai</button>
+      <button class="btn-done" onclick="markDone('${String(getMappedValue(r, "IDPEL") || r.IDPEL || "").replace(/'/g, "\\'")}')">✅ Selesai</button>
     </div>
   </div>
 `;
@@ -2019,7 +2019,7 @@ function markDone(idpel){
   }
 
   idpel = String(idpel);
-  const found = workingRows.find(r => String(r.IDPEL) === idpel);
+  const found = workingRows.find(r => String(getMappedValue(r, "IDPEL") || r.IDPEL || "") === idpel);
   if (!found) return;
 
   const completedAt = new Date();
@@ -2041,11 +2041,11 @@ function markDone(idpel){
   });
   localStorage.setItem("oyon_history", JSON.stringify(history));
 
-  workingRows = workingRows.filter(r => String(r.IDPEL) !== idpel);
+  workingRows = workingRows.filter(r => r !== found);
   saveState();
 
   markers = markers.filter(obj => {
-    if (String(obj.row.IDPEL) === idpel) {
+    if (obj.row === found) {
       if (map.hasLayer(obj.marker)) {
         clusterGroup.removeLayer(obj.marker);
       }
