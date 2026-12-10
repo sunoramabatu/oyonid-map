@@ -2037,9 +2037,12 @@ function markDone(idpel){
 ====================== */
 function renderHistory() {
   const el = document.getElementById("historyList");
+  const countEl = document.getElementById("historyCount");
+  const total = Array.isArray(history) ? history.length : 0;
+  if (countEl) countEl.textContent = total;
   if (!el) return;
 
-  if (!history || history.length === 0) {
+  if (!total) {
     el.innerHTML = `
       <div style="padding:10px;color:#666;text-align:center">
         📭 Belum ada pelanggan selesai hari ini
@@ -2047,47 +2050,21 @@ function renderHistory() {
     return;
   }
 
-  el.innerHTML = history.map((item, index) => `
-
-  <div style="
-    border-bottom:1px solid #eee;
-    padding:8px;
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-  ">
-
-    <div>
-
-      <strong>${item.row.NAMA || "-"}</strong><br>
-
-      NOMET: ${getNoMeter(item.row)}<br>
-
-      MERK: ${getMerkMeter(item.row)}<br>
-
-      HARI BACA: ${getHariBaca(item.row)}<br>
-
-      <small>${item.time}</small>
-
-    </div>
-
-    <button
-      onclick="undoHistory(${index})"
-      style="
-        background:#2563eb;
-        color:white;
-        border:none;
-        padding:6px 10px;
-        border-radius:8px;
-        font-size:12px;
-      "
-    >
-      Undo
-    </button>
-
-  </div>
-
-`).join("");
+  // Yang paling baru diselesaikan selalu tampil di urutan paling atas.
+  el.innerHTML = [...history].reverse().map((item, displayIndex) => {
+    const index = total - 1 - displayIndex;
+    return `
+      <div style="border-bottom:1px solid #eee;padding:8px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <strong>${item.row.NAMA || "-"}</strong><br>
+          NOMET: ${getNoMeter(item.row)}<br>
+          MERK: ${getMerkMeter(item.row)}<br>
+          HARI BACA: ${getHariBaca(item.row)}<br>
+          <small>${item.time}</small>
+        </div>
+        <button onclick="undoHistory(${index})" style="background:#2563eb;color:white;border:none;padding:6px 10px;border-radius:8px;font-size:12px;">Undo</button>
+      </div>`;
+  }).join("");
 }
 
 
