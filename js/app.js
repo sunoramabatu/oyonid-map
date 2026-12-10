@@ -8,6 +8,8 @@ window.onerror = function (msg, src, line, col, err) {
 let markers = [];
 let searchIndex = [];
 let userLatLng = null;
+let userGpsAccuracy = null;
+let completionRecords = (() => { try { return JSON.parse(localStorage.getItem("oyon_completion_records") || "{}"); } catch (e) { return {}; } })();
 let routingControl = null;
 let petugasMarker = null;
 
@@ -18,6 +20,8 @@ let history = JSON.parse(
 let originalRows = [];
 let workingRows = [];
 let originalHeaders = [];
+let uploadedWorkbook = null;
+let selectedWorkbookSheet = "";
 let gpsNumberFormats = (() => { try { return JSON.parse(localStorage.getItem("OYONID_GPS_NUMBER_FORMATS") || "{}"); } catch (e) { return {}; } })();
 let markerOrderStyle = "circle";
 let showOrderNumbers = localStorage.getItem("oyon_show_order_numbers") !== "false";
@@ -35,8 +39,8 @@ const COLUMN_MAPPING_FIELDS = {
   "ALAMAT": ["ALAMAT", "ALAMAT PELANGGAN", "ADDRESS"],
   "LAT DIJ": ["LAT DIJ", "LAT", "LATITUDE", "LATITUDE DIJ"],
   "LON DIJ": ["LON DIJ", "LON", "LONGITUDE", "LONGITUDE DIJ"],
-  "LAT DIL": ["LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN", "LATTH", "LATDIL", "LATITUDE DIL", "LATITUDE PEMBANDING", "LATITUDE PETUGAS", "LATITUDE CADANGAN"],
-  "LON DIL": ["LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN", "LONTH", "LONDIL", "LONGITUDE DIL", "LONGITUDE PEMBANDING", "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"]
+  "LAT DIL": ["LAT REALISASI", "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN", "LATTH", "LATDIL", "LATITUDE REALISASI", "LATITUDE DIL", "LATITUDE PEMBANDING", "LATITUDE PETUGAS", "LATITUDE CADANGAN"],
+  "LON DIL": ["LON REALISASI", "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN", "LONTH", "LONDIL", "LONGITUDE REALISASI", "LONGITUDE DIL", "LONGITUDE PEMBANDING", "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"]
 };
 function normalizeHeader(value) { return String(value ?? "").trim().toUpperCase().replace(/[\s_\-]+/g, ""); }
 function getMappedValue(row, canonical) {
@@ -130,13 +134,13 @@ function getDILCoordinatePair(row) {
   // berisi latitude (mis. -7.x). Deteksi berdasarkan rentang koordinat,
   // lalu betulkan untuk tampilan peta dan ekspor tanpa mengubah koordinat DIJ.
   const latAliases = [
-    "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN",
-    "LATTH", "LATDIL", "LATITUDE PEMBANDING", "LATITUDE DIL",
+    "LAT REALISASI", "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN",
+    "LATTH", "LATDIL", "LATITUDE REALISASI", "LATITUDE PEMBANDING", "LATITUDE DIL",
     "LATITUDE PETUGAS", "LATITUDE CADANGAN"
   ];
   const lonAliases = [
-    "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN",
-    "LONTH", "LONDIL", "LONGITUDE PEMBANDING", "LONGITUDE DIL",
+    "LON REALISASI", "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN",
+    "LONTH", "LONDIL", "LONGITUDE REALISASI", "LONGITUDE PEMBANDING", "LONGITUDE DIL",
     "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"
   ];
 
@@ -252,6 +256,7 @@ function closeHistory() {
     panel.style.display = "none";
   }
 }
+window.closeHistory = closeHistory;
 
 if (savedDate !== today) {
   history = [];
@@ -666,6 +671,19 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 map.on("moveend", renderVisibleMarkers);
 map.on("zoomend", renderVisibleMarkers);
+map.on("click", () => {
+  const uiBar = document.getElementById("uiBar");
+  const toggleBtn = document.getElementById("toggleBtn");
+  const detailPanel = document.getElementById("detailPanel");
+  const mappingPanel = document.getElementById("columnMappingPanel");
+  if (uiBar && !uiBar.classList.contains("minimized")) {
+    uiBar.classList.add("minimized");
+    if (toggleBtn) toggleBtn.innerText = "➕";
+  }
+  if (mappingPanel) mappingPanel.removeAttribute("open");
+  if (detailPanel) detailPanel.classList.remove("open");
+  hasSelectedCustomer = false;
+});
 
 
 function welcomeFieldOfficer(rows, options = {}) {
@@ -728,69 +746,25 @@ upload.onchange = e => {
   const file = e.target.files[0];
   if (!file) return;
 
+  const uploadSessionKey = [file.name, file.size, file.lastModified].join("|");
+  const previousSessionKey = localStorage.getItem("oyon_completion_file_key");
+  if (previousSessionKey !== uploadSessionKey) {
+    completionRecords = {};
+    try { localStorage.setItem("oyon_completion_records", "{}"); } catch (e) {}
+    localStorage.setItem("oyon_completion_file_key", uploadSessionKey);
+  }
+
   // Simpan nama file hanya untuk referensi; identitas petugas diambil dari kolom PETUGAS.
   localStorage.setItem("RBM_FILENAME", file.name);
 
   const reader = new FileReader();
   reader.onload = evt => {
-    const wb = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
-    const sheet = wb.Sheets[wb.SheetNames[0]];
+    uploadedWorkbook = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
+    selectedWorkbookSheet = uploadedWorkbook.SheetNames[0] || "";
+    renderWorkbookSheetSelector();
+    loadWorkbookSheet(selectedWorkbookSheet);
 
-// Simpan seluruh nama kolom asli dan urutannya
-const rawExcel = XLSX.utils.sheet_to_json(sheet, {
-  header: 1,
-  defval: ""
-});
 
-originalHeaders = rawExcel.length > 0
-  ? rawExcel[0].map(h => String(h).trim())
-  : [];
-// Simpan format angka koordinat dari file sumber agar jumlah desimal GPS tetap terjaga saat diekspor.
-gpsNumberFormats = {};
-const gpsHeaderNames = new Set(["LATDIJ", "LONDIJ", "LATDIL", "LONDIL", "LATPEMBANDING", "LONPEMBANDING", "LATPETUGAS", "LONPETUGAS", "LATCADANGAN", "LONCADANGAN", "LATTH", "LONTH", "LATITUDEDIL", "LONGITUDEDIL", "LATITUDEPEMBANDING", "LONGITUDEPEMBANDING", "LATITUDEPETUGAS", "LONGITUDEPETUGAS", "LATITUDECADANGAN", "LONGITUDECADANGAN"]);
-originalHeaders.forEach((header, colIndex) => {
-  if (!gpsHeaderNames.has(normalizeHeader(header))) return;
-  gpsNumberFormats[header] = [];
-  for (let rowIndex = 1; rowIndex < rawExcel.length; rowIndex++) {
-    const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
-    const cell = sheet[address];
-    let format = cell && cell.z && cell.z !== "General" ? cell.z : "";
-    if (!format && cell && typeof cell.v === "number") {
-      const str = String(cell.v);
-      const decimals = str.includes(".") ? str.split(".")[1].length : 0;
-      if (decimals > 0 && decimals <= 15) format = "0." + "0".repeat(decimals);
-    }
-    gpsNumberFormats[header].push(format);
-  }
-});
-try { localStorage.setItem("OYONID_GPS_NUMBER_FORMATS", JSON.stringify(gpsNumberFormats)); } catch (e) {}
-renderColumnMappingOptions();
-
-localStorage.setItem(
-  "OYONID_ORIGINAL_HEADERS",
-  JSON.stringify(originalHeaders)
-);
-
-// Baca data seperti sebelumnya
-originalRows = XLSX.utils.sheet_to_json(sheet, {
-  defval: ""
-});
-
-// Salin data untuk proses kerja aplikasi
-workingRows = structuredClone(originalRows);
-    saveState();
-
-    buildMarkers();
-    renderHistory();
-    welcomeFieldOfficer(workingRows, { force: true });
-
-    if (statusText) {
-      statusText.innerText = "✅ Peta berhasil dibuat";
-    }
-    zoomBtn.style.display = "block";
-
-    // auto zoom setelah upload
-    zoomToAllMarkers();
   };
   reader.readAsArrayBuffer(file);
 
@@ -1712,7 +1686,7 @@ function openDetail(r){
           ? `<button class="btn-go" onclick="goTo(${lat},${lon})">🧭 Tampil Rute</button>`
           : ``
       }
-      <button class="btn-done" onclick="markDone('${r.IDPEL}')">✅ Selesai</button>
+      <button class="btn-done" onclick="markDone('${String(getMappedValue(r, "IDPEL") || r.IDPEL || "").replace(/'/g, "\\'")}')">✅ Selesai</button>
     </div>
   </div>
 `;
@@ -1959,58 +1933,116 @@ function cancelRoute(){
 /* ======================
    DONE + HISTORY
 ====================== */
+function getCompletionKey(row) {
+  return String(getMappedValue(row, "IDPEL") || row?.IDPEL || "").trim();
+}
+
+function captureCompletionGPS() {
+  return new Promise(resolve => {
+    const fallback = () => resolve({
+      lat: Array.isArray(userLatLng) ? userLatLng[0] : "",
+      lon: Array.isArray(userLatLng) ? userLatLng[1] : "",
+      accuracy: Number.isFinite(userGpsAccuracy) ? userGpsAccuracy : ""
+    });
+    if (!navigator.geolocation?.getCurrentPosition) return fallback();
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : ""
+      }),
+      () => fallback(),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 4500 }
+    );
+  });
+}
+
 function markDone(idpel){
 
   if (window.isCompareMode) {
-  const cb = document.querySelector('#detailPanel input[type="checkbox"]');
-  if (cb) cb.checked = false;
-  exitCompareMode();
-}
-
+    const cb = document.querySelector('#detailPanel input[type="checkbox"]');
+    if (cb) cb.checked = false;
+    exitCompareMode();
+  }
 
   idpel = String(idpel);
-
-  // 1️⃣ ambil data pelanggan
-  const found = workingRows.find(r => String(r.IDPEL) === idpel);
+  const found = workingRows.find(r => String(getMappedValue(r, "IDPEL") || r.IDPEL || "") === idpel);
   if (!found) return;
 
-  // 2️⃣ simpan ke history
+  const completedAt = new Date();
+  const completionKey = getCompletionKey(found);
+  completionRecords[completionKey] = {
+    status: "SELESAI",
+    timestamp: completedAt.toISOString(),
+    lat: "",
+    lon: "",
+    accuracy: ""
+  };
+  try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+
+  // Pertahankan alur Classic asli: tandai selesai dan hapus marker langsung,
+  // tanpa menunggu respons GPS.
   history.push({
     row: found,
-    time: new Date().toLocaleTimeString("id-ID")
+    time: completedAt.toLocaleTimeString("id-ID")
   });
   localStorage.setItem("oyon_history", JSON.stringify(history));
 
-  // 3️⃣ hapus dari workingRows
-  workingRows = workingRows.filter(r => String(r.IDPEL) !== idpel);
+  workingRows = workingRows.filter(r => r !== found);
   saveState();
 
-  // 4️⃣ HAPUS MARKER DIJ + DIL DENGAN IDPEL YANG SAMA
   markers = markers.filter(obj => {
-    if (String(obj.row.IDPEL) === idpel) {
+    if (obj.row === found) {
       if (map.hasLayer(obj.marker)) {
         clusterGroup.removeLayer(obj.marker);
       }
-      return false; // buang dari array
+      return false;
     }
     return true;
   });
 
-  // 5️⃣ update UI
   renderHistory();
   closeDetail();
-
   showToast("✅ Pelanggan ditandai selesai");
-}
 
+  // Simpan GPS secara terpisah. Jika GPS gagal, proses selesai tetap berhasil.
+  if (navigator.geolocation?.getCurrentPosition) {
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        completionRecords[completionKey] = {
+          ...completionRecords[completionKey],
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : ""
+        };
+        try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+      },
+      () => {
+        const fallbackLat = Array.isArray(userLatLng) ? userLatLng[0] : "";
+        const fallbackLon = Array.isArray(userLatLng) ? userLatLng[1] : "";
+        completionRecords[completionKey] = {
+          ...completionRecords[completionKey],
+          lat: Number.isFinite(fallbackLat) ? fallbackLat : "",
+          lon: Number.isFinite(fallbackLon) ? fallbackLon : "",
+          accuracy: Number.isFinite(userGpsAccuracy) ? userGpsAccuracy : ""
+        };
+        try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 4500 }
+    );
+  }
+}
 /* ======================
    DONE + HISTORY
 ====================== */
 function renderHistory() {
   const el = document.getElementById("historyList");
+  const countEl = document.getElementById("historyCount");
+  const total = Array.isArray(history) ? history.length : 0;
+  if (countEl) countEl.textContent = total;
   if (!el) return;
 
-  if (!history || history.length === 0) {
+  if (!total) {
     el.innerHTML = `
       <div style="padding:10px;color:#666;text-align:center">
         📭 Belum ada pelanggan selesai hari ini
@@ -2018,47 +2050,21 @@ function renderHistory() {
     return;
   }
 
-  el.innerHTML = history.map((item, index) => `
-
-  <div style="
-    border-bottom:1px solid #eee;
-    padding:8px;
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-  ">
-
-    <div>
-
-      <strong>${item.row.NAMA || "-"}</strong><br>
-
-      NOMET: ${getNoMeter(item.row)}<br>
-
-      MERK: ${getMerkMeter(item.row)}<br>
-
-      HARI BACA: ${getHariBaca(item.row)}<br>
-
-      <small>${item.time}</small>
-
-    </div>
-
-    <button
-      onclick="undoHistory(${index})"
-      style="
-        background:#2563eb;
-        color:white;
-        border:none;
-        padding:6px 10px;
-        border-radius:8px;
-        font-size:12px;
-      "
-    >
-      Undo
-    </button>
-
-  </div>
-
-`).join("");
+  // Yang paling baru diselesaikan selalu tampil di urutan paling atas.
+  el.innerHTML = [...history].reverse().map((item, displayIndex) => {
+    const index = total - 1 - displayIndex;
+    return `
+      <div style="border-bottom:1px solid #eee;padding:8px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <strong>${item.row.NAMA || "-"}</strong><br>
+          NOMET: ${getNoMeter(item.row)}<br>
+          MERK: ${getMerkMeter(item.row)}<br>
+          HARI BACA: ${getHariBaca(item.row)}<br>
+          <small>${item.time}</small>
+        </div>
+        <button onclick="undoHistory(${index})" style="background:#2563eb;color:white;border:none;padding:6px 10px;border-radius:8px;font-size:12px;">Undo</button>
+      </div>`;
+  }).join("");
 }
 
 
@@ -2073,7 +2079,11 @@ function undoHistory(index) {
     exitCompareMode();
   }
 
-  // kembalikan data
+  const completionKey = getCompletionKey(item.row);
+  if (completionKey && completionRecords[completionKey]) {
+    delete completionRecords[completionKey];
+    try { localStorage.setItem("oyon_completion_records", JSON.stringify(completionRecords)); } catch (e) {}
+  }
   workingRows.push(item.row);
   saveState();
 
@@ -2328,11 +2338,30 @@ for (let c = 0; c < exportHeaders.length; c++) {
     if (fmt) cell.z = fmt;
   }
 }
+const completionHeaders = ["STATUS PENYELESAIAN", "WAKTU PENYELESAIAN", "LAT REALISASI", "LON REALISASI", "AKURASI GPS (M)"];
+const updateHeaders = [...originalHeaders];
+completionHeaders.forEach(h => { if (!updateHeaders.some(x => normalizeHeader(x) === normalizeHeader(h))) updateHeaders.push(h); });
+const allSourceRows = Array.isArray(originalRows) && originalRows.length ? originalRows : [...workingRows, ...history.map(x => x.row)];
+const updateRows = allSourceRows.map(row => {
+  const rec = completionRecords[getCompletionKey(row)];
+  return updateHeaders.map(header => {
+    const norm = normalizeHeader(header);
+    if (norm === "STATUSPENYELESAIAN") return rec ? "SELESAI" : "BELUM";
+    if (norm === "WAKTUPENYELESAIAN") return rec ? new Date(rec.timestamp).toLocaleString("id-ID") : "";
+    if (norm === "LATREALISASI") return rec ? rec.lat : "";
+    if (norm === "LONREALISASI") return rec ? rec.lon : "";
+    if (norm === "AKURASIGPSM") return rec ? rec.accuracy : "";
+    return row[header] ?? "";
+  });
+});
+const updateWs = XLSX.utils.aoa_to_sheet([updateHeaders, ...updateRows]);
 const wb = XLSX.utils.book_new();
-wb.Props = { Title: "OYONID MAP EXPORT" };
-XLSX.utils.book_append_sheet(wb, ws, "RBM Update");
+wb.Props = { Title: "OYONID MAP EXPORT - SISA DAN PENYELESAIAN" };
+XLSX.utils.book_append_sheet(wb, ws, "SISA");
+XLSX.utils.book_append_sheet(wb, updateWs, "UPDATE PENYELESAIAN");
 XLSX.writeFile(wb, filename, { compression: true });
-showToast("✅ Excel update berhasil diunduh. Kolom pembanding hanya ditambahkan jika belum tersedia.");
+const completedCount = Object.keys(completionRecords).length;
+showToast(`✅ Excel 2 sheet berhasil: ${workingRows.length} SISA, ${allSourceRows.length} total, ${completedCount} SELESAI.`);
 };
 
 /* ======================
@@ -2340,6 +2369,7 @@ showToast("✅ Excel update berhasil diunduh. Kolom pembanding hanya ditambahkan
 ====================== */
 navigator.geolocation?.watchPosition(pos => {
   userLatLng = [pos.coords.latitude, pos.coords.longitude];
+  userGpsAccuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
 
   const icon = L.divIcon({
     html: `
@@ -2469,4 +2499,80 @@ document.addEventListener("DOMContentLoaded", () => {
   const details = document.getElementById("columnMappingPanel");
   if (details) details.addEventListener("toggle", () => { if (details.open) renderColumnMappingOptions(); });
   renderColumnMappingOptions();
+});function renderWorkbookSheetSelector() {
+  const host = document.getElementById("excelSheetSelector");
+  if (!host) return;
+  if (!uploadedWorkbook || uploadedWorkbook.SheetNames.length === 0) {
+    host.innerHTML = '<div style="font-size:12px;color:#64748b;">Upload Excel untuk memilih sheet.</div>';
+    return;
+  }
+  host.innerHTML = '<label style="font-size:12px;font-weight:700;color:#334155;">Sheet sumber<select id="excelSourceSheetSelect" style="display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;background:white;">' +
+    uploadedWorkbook.SheetNames.map((name, i) => '<option value="' + String(name).replace(/&/g,'&amp;').replace(/"/g,'&quot;') + '"' + (name === selectedWorkbookSheet ? ' selected' : '') + '>Sheet ' + (i + 1) + ' — ' + name.replace(/</g,'&lt;') + '</option>').join('') +
+    '</select></label>';
+  const select = document.getElementById("excelSourceSheetSelect");
+  select.addEventListener("change", () => {
+    selectedWorkbookSheet = select.value;
+    loadWorkbookSheet(selectedWorkbookSheet);
+  });
+}
+function loadWorkbookSheet(selectedSheetName) {
+  if (!uploadedWorkbook || !selectedSheetName) return;
+  const sheet = uploadedWorkbook.Sheets[selectedSheetName];
+  localStorage.setItem("oyon_excel_source_sheet", selectedSheetName);
+  // Simpan seluruh nama kolom asli dan urutannya
+const rawExcel = XLSX.utils.sheet_to_json(sheet, {
+  header: 1,
+  defval: ""
 });
+
+originalHeaders = rawExcel.length > 0
+  ? rawExcel[0].map(h => String(h).trim())
+  : [];
+// Simpan format angka koordinat dari file sumber agar jumlah desimal GPS tetap terjaga saat diekspor.
+gpsNumberFormats = {};
+const gpsHeaderNames = new Set(["LATDIJ", "LONDIJ", "LATDIL", "LONDIL", "LATPEMBANDING", "LONPEMBANDING", "LATPETUGAS", "LONPETUGAS", "LATCADANGAN", "LONCADANGAN", "LATTH", "LONTH", "LATITUDEDIL", "LONGITUDEDIL", "LATITUDEPEMBANDING", "LONGITUDEPEMBANDING", "LATITUDEPETUGAS", "LONGITUDEPETUGAS", "LATITUDECADANGAN", "LONGITUDECADANGAN"]);
+originalHeaders.forEach((header, colIndex) => {
+  if (!gpsHeaderNames.has(normalizeHeader(header))) return;
+  gpsNumberFormats[header] = [];
+  for (let rowIndex = 1; rowIndex < rawExcel.length; rowIndex++) {
+const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
+    const cell = sheet[address];
+    let format = cell && cell.z && cell.z !== "General" ? cell.z : "";
+    if (!format && cell && typeof cell.v === "number") {
+      const str = String(cell.v);
+      const decimals = str.includes(".") ? str.split(".")[1].length : 0;
+      if (decimals > 0 && decimals <= 15) format = "0." + "0".repeat(decimals);
+    }
+    gpsNumberFormats[header].push(format);
+  }
+});
+try { localStorage.setItem("OYONID_GPS_NUMBER_FORMATS", JSON.stringify(gpsNumberFormats)); } catch (e) {}
+renderColumnMappingOptions();
+
+localStorage.setItem(
+  "OYONID_ORIGINAL_HEADERS",
+  JSON.stringify(originalHeaders)
+);
+
+// Baca data seperti sebelumnya
+originalRows = XLSX.utils.sheet_to_json(sheet, {
+  defval: ""
+});
+
+// Salin data untuk proses kerja aplikasi
+workingRows = structuredClone(originalRows);
+    saveState();
+
+    buildMarkers();
+    renderHistory();
+    welcomeFieldOfficer(workingRows, { force: true });
+
+    if (statusText) {
+      statusText.innerText = "✅ Peta berhasil dibuat";
+    }
+    zoomBtn.style.display = "block";
+
+    // auto zoom setelah upload
+    zoomToAllMarkers();
+}
+

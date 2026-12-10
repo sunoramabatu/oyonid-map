@@ -38,9 +38,9 @@ href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.c
       <input type="file" id="upload" accept=".xlsx,.xls" style="display:none;" />
       <button class="ui-btn small-btn" id="uploadExcelBtn" onclick="document.getElementById('upload').click()">📂 Upload Excel</button>
       <details id="columnMappingPanel" class="column-mapping-menu">
-        <summary class="ui-btn small-btn">⚙️ Kolom Excel</summary>
+        <summary class="ui-btn small-btn">⚙️ Pengaturan Excel</summary>
         <div class="column-mapping-popover">
-          <div class="mapping-help">Pilih judul kolom yang sesuai jika nama di Excel berbeda. Opsi terisi setelah Excel diunggah.</div>
+          <div class="mapping-help">Sheet 1 langsung digunakan saat upload. Buka pengaturan ini untuk mengganti sheet sumber dan mengatur pemetaan judul kolom.</div>\n          <div id="excelSheetSelector" style="margin:8px 0 12px;"></div>
           <div id="columnMappingFields" style="display:grid;grid-template-columns:1fr;gap:7px;"></div>
           <button type="button" id="applyColumnMappingBtn" class="ui-btn small-btn" style="margin-top:8px;width:100%;">Terapkan Judul Kolom</button>
         </div>
@@ -116,7 +116,7 @@ href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.c
 </div>
 
 <div id="historyPanel" style="display:none;">
-  <div class="history-header"><div style="font-weight:bold;">📋 Riwayat Dibaca</div><button class="close-history" onclick="closeHistory()" aria-label="Tutup riwayat">✕</button></div>
+  <div class="history-header"><div style="font-weight:bold;">📋 Riwayat Dibaca <span id="historyCount" style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;margin-left:4px;border-radius:999px;background:#2563eb;color:white;font-size:12px;vertical-align:middle;">0</span></div><button class="close-history" onclick="closeHistory()" aria-label="Tutup riwayat">✕</button></div>
   <div id="historyList"></div>
 </div>
 
