@@ -38,9 +38,9 @@ href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.c
       <input type="file" id="upload" accept=".xlsx,.xls" style="display:none;" />
       <button class="ui-btn small-btn" id="uploadExcelBtn" onclick="document.getElementById('upload').click()">📂 Upload Excel</button>
       <details id="columnMappingPanel" class="column-mapping-menu">
-        <summary class="ui-btn small-btn">⚙️ Kolom Excel</summary>
+        <summary class="ui-btn small-btn">⚙️ Pengaturan Excel</summary>
         <div class="column-mapping-popover">
-          <div class="mapping-help">Pilih judul kolom yang sesuai jika nama di Excel berbeda. Opsi terisi setelah Excel diunggah.</div>
+          <div class="mapping-help">Pilih sheet sumber saat upload, lalu petakan judul kolom sesuai format Excel. Pengaturan pemetaan disimpan di HP ini.</div>
           <div id="columnMappingFields" style="display:grid;grid-template-columns:1fr;gap:7px;"></div>
           <button type="button" id="applyColumnMappingBtn" class="ui-btn small-btn" style="margin-top:8px;width:100%;">Terapkan Judul Kolom</button>
         </div>
