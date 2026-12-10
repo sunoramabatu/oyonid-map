@@ -20,6 +20,8 @@ let history = JSON.parse(
 let originalRows = [];
 let workingRows = [];
 let originalHeaders = [];
+let uploadedWorkbook = null;
+let selectedWorkbookSheet = "";
 let gpsNumberFormats = (() => { try { return JSON.parse(localStorage.getItem("OYONID_GPS_NUMBER_FORMATS") || "{}"); } catch (e) { return {}; } })();
 let markerOrderStyle = "circle";
 let showOrderNumbers = localStorage.getItem("oyon_show_order_numbers") !== "false";
@@ -669,6 +671,19 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 map.on("moveend", renderVisibleMarkers);
 map.on("zoomend", renderVisibleMarkers);
+map.on("click", () => {
+  const uiBar = document.getElementById("uiBar");
+  const toggleBtn = document.getElementById("toggleBtn");
+  const detailPanel = document.getElementById("detailPanel");
+  const mappingPanel = document.getElementById("columnMappingPanel");
+  if (uiBar && !uiBar.classList.contains("minimized")) {
+    uiBar.classList.add("minimized");
+    if (toggleBtn) toggleBtn.innerText = "➕";
+  }
+  if (mappingPanel) mappingPanel.removeAttribute("open");
+  if (detailPanel) detailPanel.classList.remove("open");
+  hasSelectedCustomer = false;
+});
 
 
 function welcomeFieldOfficer(rows, options = {}) {
@@ -744,80 +759,12 @@ upload.onchange = e => {
 
   const reader = new FileReader();
   reader.onload = evt => {
-    const wb = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
-    let selectedSheetName = wb.SheetNames[0];
-    if (wb.SheetNames.length > 1) {
-      const sheetChoices = wb.SheetNames.map((name, i) => `${i + 1}. ${name}`).join("\\n");
-      const answer = window.prompt(`File memiliki ${wb.SheetNames.length} sheet. Pilih sheet sumber dengan memasukkan nomornya:\\n${sheetChoices}`, "1");
-      if (answer === null) {
-        if (statusText) statusText.innerText = "Upload dibatalkan. Pilih sheet sumber saat upload berikutnya.";
-        return;
-      }
-      const chosenIndex = Number.parseInt(answer, 10) - 1;
-      if (!Number.isInteger(chosenIndex) || chosenIndex < 0 || chosenIndex >= wb.SheetNames.length) {
-        alert("Nomor sheet tidak valid. Silakan upload ulang dan pilih nomor sheet yang tersedia.");
-        return;
-      }
-      selectedSheetName = wb.SheetNames[chosenIndex];
-    }
-    const sheet = wb.Sheets[selectedSheetName];
-    localStorage.setItem("oyon_excel_source_sheet", selectedSheetName);
+    uploadedWorkbook = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
+    selectedWorkbookSheet = uploadedWorkbook.SheetNames[0] || "";
+    renderWorkbookSheetSelector();
+    loadWorkbookSheet(selectedWorkbookSheet);
 
-// Simpan seluruh nama kolom asli dan urutannya
-const rawExcel = XLSX.utils.sheet_to_json(sheet, {
-  header: 1,
-  defval: ""
-});
 
-originalHeaders = rawExcel.length > 0
-  ? rawExcel[0].map(h => String(h).trim())
-  : [];
-// Simpan format angka koordinat dari file sumber agar jumlah desimal GPS tetap terjaga saat diekspor.
-gpsNumberFormats = {};
-const gpsHeaderNames = new Set(["LATDIJ", "LONDIJ", "LATDIL", "LONDIL", "LATPEMBANDING", "LONPEMBANDING", "LATPETUGAS", "LONPETUGAS", "LATCADANGAN", "LONCADANGAN", "LATTH", "LONTH", "LATITUDEDIL", "LONGITUDEDIL", "LATITUDEPEMBANDING", "LONGITUDEPEMBANDING", "LATITUDEPETUGAS", "LONGITUDEPETUGAS", "LATITUDECADANGAN", "LONGITUDECADANGAN"]);
-originalHeaders.forEach((header, colIndex) => {
-  if (!gpsHeaderNames.has(normalizeHeader(header))) return;
-  gpsNumberFormats[header] = [];
-  for (let rowIndex = 1; rowIndex < rawExcel.length; rowIndex++) {
-    const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
-    const cell = sheet[address];
-    let format = cell && cell.z && cell.z !== "General" ? cell.z : "";
-    if (!format && cell && typeof cell.v === "number") {
-      const str = String(cell.v);
-      const decimals = str.includes(".") ? str.split(".")[1].length : 0;
-      if (decimals > 0 && decimals <= 15) format = "0." + "0".repeat(decimals);
-    }
-    gpsNumberFormats[header].push(format);
-  }
-});
-try { localStorage.setItem("OYONID_GPS_NUMBER_FORMATS", JSON.stringify(gpsNumberFormats)); } catch (e) {}
-renderColumnMappingOptions();
-
-localStorage.setItem(
-  "OYONID_ORIGINAL_HEADERS",
-  JSON.stringify(originalHeaders)
-);
-
-// Baca data seperti sebelumnya
-originalRows = XLSX.utils.sheet_to_json(sheet, {
-  defval: ""
-});
-
-// Salin data untuk proses kerja aplikasi
-workingRows = structuredClone(originalRows);
-    saveState();
-
-    buildMarkers();
-    renderHistory();
-    welcomeFieldOfficer(workingRows, { force: true });
-
-    if (statusText) {
-      statusText.innerText = "✅ Peta berhasil dibuat";
-    }
-    zoomBtn.style.display = "block";
-
-    // auto zoom setelah upload
-    zoomToAllMarkers();
   };
   reader.readAsArrayBuffer(file);
 
@@ -2575,4 +2522,80 @@ document.addEventListener("DOMContentLoaded", () => {
   const details = document.getElementById("columnMappingPanel");
   if (details) details.addEventListener("toggle", () => { if (details.open) renderColumnMappingOptions(); });
   renderColumnMappingOptions();
+});function renderWorkbookSheetSelector() {
+  const host = document.getElementById("excelSheetSelector");
+  if (!host) return;
+  if (!uploadedWorkbook || uploadedWorkbook.SheetNames.length === 0) {
+    host.innerHTML = '<div style="font-size:12px;color:#64748b;">Upload Excel untuk memilih sheet.</div>';
+    return;
+  }
+  host.innerHTML = '<label style="font-size:12px;font-weight:700;color:#334155;">Sheet sumber<select id="excelSourceSheetSelect" style="display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;background:white;">' +
+    uploadedWorkbook.SheetNames.map((name, i) => '<option value="' + String(name).replace(/&/g,'&amp;').replace(/"/g,'&quot;') + '"' + (name === selectedWorkbookSheet ? ' selected' : '') + '>Sheet ' + (i + 1) + ' — ' + name.replace(/</g,'&lt;') + '</option>').join('') +
+    '</select></label>';
+  const select = document.getElementById("excelSourceSheetSelect");
+  select.addEventListener("change", () => {
+    selectedWorkbookSheet = select.value;
+    loadWorkbookSheet(selectedWorkbookSheet);
+  });
+}
+function loadWorkbookSheet(selectedSheetName) {
+  if (!uploadedWorkbook || !selectedSheetName) return;
+  const sheet = uploadedWorkbook.Sheets[selectedSheetName];
+  localStorage.setItem("oyon_excel_source_sheet", selectedSheetName);
+  // Simpan seluruh nama kolom asli dan urutannya
+const rawExcel = XLSX.utils.sheet_to_json(sheet, {
+  header: 1,
+  defval: ""
 });
+
+originalHeaders = rawExcel.length > 0
+  ? rawExcel[0].map(h => String(h).trim())
+  : [];
+// Simpan format angka koordinat dari file sumber agar jumlah desimal GPS tetap terjaga saat diekspor.
+gpsNumberFormats = {};
+const gpsHeaderNames = new Set(["LATDIJ", "LONDIJ", "LATDIL", "LONDIL", "LATPEMBANDING", "LONPEMBANDING", "LATPETUGAS", "LONPETUGAS", "LATCADANGAN", "LONCADANGAN", "LATTH", "LONTH", "LATITUDEDIL", "LONGITUDEDIL", "LATITUDEPEMBANDING", "LONGITUDEPEMBANDING", "LATITUDEPETUGAS", "LONGITUDEPETUGAS", "LATITUDECADANGAN", "LONGITUDECADANGAN"]);
+originalHeaders.forEach((header, colIndex) => {
+  if (!gpsHeaderNames.has(normalizeHeader(header))) return;
+  gpsNumberFormats[header] = [];
+  for (let rowIndex = 1; rowIndex < rawExcel.length; rowIndex++) {
+const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
+    const cell = sheet[address];
+    let format = cell && cell.z && cell.z !== "General" ? cell.z : "";
+    if (!format && cell && typeof cell.v === "number") {
+      const str = String(cell.v);
+      const decimals = str.includes(".") ? str.split(".")[1].length : 0;
+      if (decimals > 0 && decimals <= 15) format = "0." + "0".repeat(decimals);
+    }
+    gpsNumberFormats[header].push(format);
+  }
+});
+try { localStorage.setItem("OYONID_GPS_NUMBER_FORMATS", JSON.stringify(gpsNumberFormats)); } catch (e) {}
+renderColumnMappingOptions();
+
+localStorage.setItem(
+  "OYONID_ORIGINAL_HEADERS",
+  JSON.stringify(originalHeaders)
+);
+
+// Baca data seperti sebelumnya
+originalRows = XLSX.utils.sheet_to_json(sheet, {
+  defval: ""
+});
+
+// Salin data untuk proses kerja aplikasi
+workingRows = structuredClone(originalRows);
+    saveState();
+
+    buildMarkers();
+    renderHistory();
+    welcomeFieldOfficer(workingRows, { force: true });
+
+    if (statusText) {
+      statusText.innerText = "✅ Peta berhasil dibuat";
+    }
+    zoomBtn.style.display = "block";
+
+    // auto zoom setelah upload
+    zoomToAllMarkers();
+}
+
