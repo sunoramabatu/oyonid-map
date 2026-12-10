@@ -132,13 +132,13 @@ function getDILCoordinatePair(row) {
   // berisi latitude (mis. -7.x). Deteksi berdasarkan rentang koordinat,
   // lalu betulkan untuk tampilan peta dan ekspor tanpa mengubah koordinat DIJ.
   const latAliases = [
-    "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN",
-    "LATTH", "LATDIL", "LATITUDE PEMBANDING", "LATITUDE DIL",
+    "LAT REALISASI", "LAT PEMBANDING", "LAT DIL", "LAT PETUGAS", "LAT CADANGAN",
+    "LATTH", "LATDIL", "LATITUDE REALISASI", "LATITUDE PEMBANDING", "LATITUDE DIL",
     "LATITUDE PETUGAS", "LATITUDE CADANGAN"
   ];
   const lonAliases = [
-    "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN",
-    "LONTH", "LONDIL", "LONGITUDE PEMBANDING", "LONGITUDE DIL",
+    "LON REALISASI", "LON PEMBANDING", "LON DIL", "LON PETUGAS", "LON CADANGAN",
+    "LONTH", "LONDIL", "LONGITUDE REALISASI", "LONGITUDE PEMBANDING", "LONGITUDE DIL",
     "LONGITUDE PETUGAS", "LONGITUDE CADANGAN"
   ];
 
